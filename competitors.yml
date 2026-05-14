@@ -1,0 +1,18 @@
+# Argus — competitor configuration
+#
+# List public Instagram handles whose reels you want Scout to monitor.
+# Private accounts return no data (Apify can't see them).
+# Edit this file, then: docker compose restart scout
+
+competitors:
+  - handle: example_competitor_1
+    # Optional: how many recent reels to fetch per run (default: 10).
+    posts_per_run: 10
+
+  - handle: another_account
+    posts_per_run: 5
+
+# Digest formatting
+digest:
+  # Top N reels to include in each Telegram digest, ranked by engagement rate.
+  top_n: 10

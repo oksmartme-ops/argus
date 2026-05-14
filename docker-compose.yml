@@ -1,0 +1,78 @@
+name: argus
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: argus
+      POSTGRES_USER: argus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — run ./setup.sh}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U argus -d argus"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - argus_net
+
+  mcp-memory:
+    build: ./mcp-memory
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - argus_net
+
+  telegram-bot:
+    build: ./telegram-bot
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:?TELEGRAM_ALLOWED_CHAT_IDS is required}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?CLAUDE_CODE_OAUTH_TOKEN is required — run ./setup.sh}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      MCP_MEMORY_URL: http://mcp-memory:3100/mcp
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+    volumes:
+      - ./telegram-bot/CLAUDE.md:/app/CLAUDE.md:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mcp-memory:
+        condition: service_started
+    networks:
+      - argus_net
+
+  scout:
+    build: ./scout
+    restart: unless-stopped
+    environment:
+      APIFY_TOKEN: ${APIFY_TOKEN:?APIFY_TOKEN is required}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_DIGEST_CHAT_ID: ${TELEGRAM_DIGEST_CHAT_ID:?TELEGRAM_DIGEST_CHAT_ID is required}
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      SCOUT_CRON: ${SCOUT_CRON:-0 6 * * 1}
+    volumes:
+      - ./competitors.yml:/app/competitors.yml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - argus_net
+
+networks:
+  argus_net:
+    driver: bridge
+
+volumes:
+  postgres_data:
