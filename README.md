@@ -7,6 +7,7 @@ Telegram-based competitor intelligence agent. Argus watches the **Instagram reel
 - **Telegram bot** — chat with Claude (text + voice), backed by persistent memory. Ask things like "what hook formats did @competitor use this month?" or "save this idea for next week".
 - **Scout** — weekly automated reel scrape via Apify. New reels get transcribed (Apify built-in, with optional Groq Whisper fallback for missing transcripts) and ranked by engagement rate. Digest of the top reels is pushed to your Telegram.
 - **Memory** — long-term notes and facts via an MCP server backed by Postgres. The bot can save and recall on its own.
+- **Posting** *(optional module)* — schedule reels & carousels to Instagram via Buffer. Drop a Google Drive link or upload a video/photo straight into the chat; the bot will ask for channel, time, caption, then schedule via Buffer and mirror the post to a Google Sheet + Google Calendar. A background poller updates status and pings you when posts go live.
 
 ## Prerequisites
 
@@ -14,6 +15,7 @@ Telegram-based competitor intelligence agent. Argus watches the **Instagram reel
 - Node.js 18+ (one-time, for `claude setup-token`)
 - Accounts: Telegram bot (via [@BotFather](https://t.me/BotFather)), [Apify](https://console.apify.com/), Claude.ai subscription (Pro or Max)
 - Optional: [Groq](https://console.groq.com/) for (a) voice messages to the bot and (b) Whisper fallback when Apify doesn't provide a reel transcript
+- Optional, for the **posting** module: a Buffer account with an OIDC access token + Google account (Drive + Sheets + Calendar APIs enabled)
 
 ## Quick start
 
@@ -64,17 +66,39 @@ docker compose exec postgres psql -U argus -d argus
 ```
 ┌──────────────┐     ┌──────────────┐     ┌────────────┐
 │ telegram-bot │────▶│  mcp-memory  │────▶│ postgres   │
-│ (Claude CLI) │     │ (FastMCP)    │     │ (memories, │
-└──────┬───────┘     └──────────────┘     │  scout_*)  │
-       │                                  └─────▲──────┘
-       │  ┌────────────┐                        │
-       │  │   scout    │────────────────────────┘
-       │  │ (cron)     │
-       │  └─────┬──────┘
-       │        │
-       ▼        ▼
-    Telegram (chat + digest)
+│ (Claude CLI) │  ┌─▶│ (FastMCP)    │     │ (memories, │
+└──────┬───────┘  │  └──────────────┘     │  scout_*,  │
+       │          │  ┌──────────────┐     │  posts)    │
+       │          └─▶│   posting    │────▶│            │
+       │             │ (FastMCP)    │     └─────▲──────┘
+       │             └──────┬───────┘           │
+       │  ┌────────────┐    │ Buffer + Drive    │
+       │  │   scout    │────┘ + Sheets + GCal   │
+       │  │ (cron)     │────────────────────────┘
+       │  └─────┬──────┘    ┌──────────────────┐
+       │        │           │ posting-poller   │
+       ▼        ▼           │ (Buffer status → │
+    Telegram (chat + digest) │ DB + Sheet + Cal)│
+                            └──────────────────┘
 ```
+
+## Posting module
+
+Enable by setting `BUFFER_ACCESS_TOKEN`, `BUFFER_ORG_ID`, and at least one of `BUFFER_CHANNEL_ID` / `BUFFER_CHANNELS` in `.env`, then run the Google OAuth flow:
+
+```bash
+./setup.sh --auth-google
+docker compose up -d --force-recreate posting posting-poller
+```
+
+The Google client secret (Desktop or Web OAuth client from [Google Cloud Console](https://console.cloud.google.com/apis/credentials)) is requested interactively and stored at `./secrets/google-client-secret.json`. The refresh token is saved to `./secrets/google-token.json` and mounted into the `posting` + `posting-poller` containers.
+
+**Usage:** in Telegram, send Argus a Drive URL or upload a video / photo directly. The bot will ask for `channel`, `scheduled_at` (ISO-8601), and `caption`, then call `schedule_post`. You'll get a confirmation with the post ID; the poller pings you again when it goes live or fails.
+
+Posts are mirrored to:
+- **Postgres** `posts` table (source of truth)
+- **Google Sheet** (`CONTENT_CALENDAR_SHEET_ID`) — appended/updated row per post
+- **Google Calendar** (`CONTENT_CALENDAR_ID`, auto-created on first post if blank) — colored event per post date
 
 ## Cost estimate
 
@@ -89,6 +113,8 @@ Claude.ai subscription is your usual Pro/Max bill — no extra API costs.
 - **Bot doesn't respond** — check `docker compose logs telegram-bot`; verify `TELEGRAM_ALLOWED_CHAT_IDS` includes your chat ID.
 - **Scout digest is empty** — verify all handles in `competitors.yml` are public IG accounts.
 - **Claude token expired** — run `./setup.sh --reauth`.
+- **Buffer schedule fails with "RestProxyError"** — Buffer rejected the asset; the most common cause is the Drive file not being public. The posting module sets `anyone:reader` automatically but Drive-shared-drive files require the shared drive admin to allow link-sharing.
+- **Google API error "invalid_grant"** — refresh token was revoked. Re-run `./setup.sh --auth-google`.
 
 ## Status
 

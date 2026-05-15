@@ -137,6 +137,49 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _process_text(update, user_text)
 
 
+async def on_media(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle uploaded video / document / photo — pass file metadata to Claude
+    as a structured system-style note so Claude can call the posting MCP tools.
+    """
+    if not _allowed(update):
+        return
+    msg = update.message
+    caption = (msg.caption or "").strip()
+    parts = []
+
+    if msg.video:
+        v = msg.video
+        parts.append(
+            f"[user uploaded a VIDEO: telegram_file_id={v.file_id} "
+            f"file_name={v.file_name or 'video.mp4'} duration={v.duration}s "
+            f"size={v.file_size} mime={v.mime_type}]"
+        )
+    elif msg.document:
+        d = msg.document
+        parts.append(
+            f"[user uploaded a DOCUMENT: telegram_file_id={d.file_id} "
+            f"file_name={d.file_name} size={d.file_size} mime={d.mime_type}]"
+        )
+    elif msg.photo:
+        # Telegram sends multiple sizes; take the largest
+        p = msg.photo[-1]
+        group = msg.media_group_id
+        parts.append(
+            f"[user uploaded a PHOTO: telegram_file_id={p.file_id} "
+            f"width={p.width} height={p.height} size={p.file_size}"
+            + (f" media_group_id={group}" if group else "")
+            + "]"
+        )
+    else:
+        return
+
+    if caption:
+        parts.append(f"caption: {caption}")
+    text = "\n".join(parts)
+    log.info("media from %s: %s", update.effective_chat.id, parts[0][:120])
+    await _process_text(update, text)
+
+
 async def on_voice(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     if not _allowed(update):
         return
@@ -173,6 +216,9 @@ def main() -> None:
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("new", cmd_new))
     app.add_handler(MessageHandler(filters.VOICE, on_voice))
+    app.add_handler(MessageHandler(
+        filters.VIDEO | filters.PHOTO | filters.Document.ALL, on_media,
+    ))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
 
     log.info("Argus starting — allowed chats: %s", sorted(ALLOWED_CHAT_IDS))

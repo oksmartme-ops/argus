@@ -41,6 +41,7 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:?CLAUDE_CODE_OAUTH_TOKEN is required — run ./setup.sh}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       MCP_MEMORY_URL: http://mcp-memory:3100/mcp
+      MCP_POSTING_URL: http://posting:3200/mcp
       DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
     volumes:
       - ./telegram-bot/CLAUDE.md:/app/CLAUDE.md:ro
@@ -48,6 +49,53 @@ services:
       postgres:
         condition: service_healthy
       mcp-memory:
+        condition: service_started
+    networks:
+      - argus_net
+
+  posting:
+    build: ./posting
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3200"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      BUFFER_ACCESS_TOKEN: ${BUFFER_ACCESS_TOKEN:-}
+      BUFFER_ORG_ID: ${BUFFER_ORG_ID:-}
+      BUFFER_CHANNEL_ID: ${BUFFER_CHANNEL_ID:-}
+      BUFFER_CHANNELS: ${BUFFER_CHANNELS:-}
+      POSTING_DRIVE_FOLDER_ID: ${POSTING_DRIVE_FOLDER_ID:-}
+      CONTENT_CALENDAR_SHEET_ID: ${CONTENT_CALENDAR_SHEET_ID:-}
+      CONTENT_CALENDAR_ID: ${CONTENT_CALENDAR_ID:-}
+      CONTENT_CALENDAR_TZ: ${CONTENT_CALENDAR_TZ:-Europe/Kiev}
+    volumes:
+      - ./secrets:/app/secrets:rw
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - argus_net
+
+  posting-poller:
+    build: ./posting
+    restart: unless-stopped
+    command: ["python", "-u", "poller.py"]
+    environment:
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      BUFFER_ACCESS_TOKEN: ${BUFFER_ACCESS_TOKEN:-}
+      BUFFER_ORG_ID: ${BUFFER_ORG_ID:-}
+      CONTENT_CALENDAR_SHEET_ID: ${CONTENT_CALENDAR_SHEET_ID:-}
+      CONTENT_CALENDAR_ID: ${CONTENT_CALENDAR_ID:-}
+      CONTENT_CALENDAR_TZ: ${CONTENT_CALENDAR_TZ:-Europe/Kiev}
+      POSTING_POLL_INTERVAL: ${POSTING_POLL_INTERVAL:-300}
+    volumes:
+      - ./secrets:/app/secrets:rw
+    depends_on:
+      postgres:
+        condition: service_healthy
+      posting:
         condition: service_started
     networks:
       - argus_net

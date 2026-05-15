@@ -70,3 +70,32 @@ CREATE TABLE chat_sessions (
     claude_session_id  TEXT,
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- =============================================================================
+-- posts — Buffer-scheduled reels & carousels (posting module)
+-- =============================================================================
+
+CREATE TABLE posts (
+    id                    SERIAL PRIMARY KEY,
+    kind                  TEXT NOT NULL CHECK (kind IN ('reel','carousel')),
+    channel               TEXT NOT NULL,        -- friendly name or raw Buffer channel id
+    caption               TEXT,
+    source_url            TEXT,                 -- Drive viewer URL (human-friendly)
+    drive_file_id         TEXT,                 -- Drive file ID (reels)
+    thumbnail_url         TEXT,
+    image_urls            JSONB,                -- carousel slides (2..10 public URLs)
+    scheduled_at          TIMESTAMPTZ NOT NULL,
+    buffer_post_id        TEXT UNIQUE,
+    status                TEXT NOT NULL DEFAULT 'scheduled'
+                            CHECK (status IN ('scheduled','posting','posted','failed','canceled')),
+    live_url              TEXT,                 -- public IG URL once posted
+    posted_at             TIMESTAMPTZ,
+    error_message         TEXT,
+    requested_by_chat_id  BIGINT,               -- Telegram chat to notify on transitions
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX posts_status_idx       ON posts (status);
+CREATE INDEX posts_scheduled_at_idx ON posts (scheduled_at);
+CREATE INDEX posts_buffer_idx       ON posts (buffer_post_id);

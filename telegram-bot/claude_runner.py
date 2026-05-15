@@ -27,6 +27,7 @@ log = logging.getLogger("argus.claude")
 
 CLAUDE_MD_PATH = Path(os.environ.get("CLAUDE_MD_PATH", "/app/CLAUDE.md"))
 MCP_MEMORY_URL = os.environ.get("MCP_MEMORY_URL", "http://mcp-memory:3100/mcp")
+MCP_POSTING_URL = os.environ.get("MCP_POSTING_URL", "")
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
 CLAUDE_MAX_TURNS = int(os.environ.get("CLAUDE_MAX_TURNS", "20"))
 CLAUDE_TIMEOUT_SECONDS = int(os.environ.get("CLAUDE_TIMEOUT_SECONDS", "300"))
@@ -40,12 +41,12 @@ def _load_system_prompt() -> str:
 
 
 def _mcp_servers() -> dict:
-    return {
-        "memory": {
-            "type": "http",
-            "url": MCP_MEMORY_URL,
-        }
+    servers = {
+        "memory": {"type": "http", "url": MCP_MEMORY_URL},
     }
+    if MCP_POSTING_URL:
+        servers["posting"] = {"type": "http", "url": MCP_POSTING_URL}
+    return servers
 
 
 @dataclass

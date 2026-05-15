@@ -2,17 +2,21 @@
 # Argus — interactive setup
 #
 # Usage:
-#   ./setup.sh           Full setup (env + Claude OAuth)
-#   ./setup.sh --reauth  Refresh Claude OAuth token only
+#   ./setup.sh               Full setup (env + Claude OAuth)
+#   ./setup.sh --reauth      Refresh Claude OAuth token only
+#   ./setup.sh --auth-google Run Google OAuth flow for the posting module
+#                            (Drive + Sheets + Calendar)
 
 set -euo pipefail
 
 ENV_FILE=".env"
 REAUTH=false
+AUTH_GOOGLE=false
 
-if [[ "${1:-}" == "--reauth" ]]; then
-  REAUTH=true
-fi
+case "${1:-}" in
+  --reauth)      REAUTH=true ;;
+  --auth-google) AUTH_GOOGLE=true ;;
+esac
 
 # --- helpers -----------------------------------------------------------------
 
@@ -56,6 +60,96 @@ if ! command -v claude >/dev/null 2>&1; then
   fi
 fi
 
+# --- Google OAuth path -------------------------------------------------------
+
+if $AUTH_GOOGLE; then
+  [[ -f "$ENV_FILE" ]] || { red ".env not found — run ./setup.sh first"; exit 1; }
+
+  SECRETS_DIR="./secrets"
+  CLIENT_SECRET="$SECRETS_DIR/google-client-secret.json"
+  TOKEN_PATH="$SECRETS_DIR/google-token.json"
+
+  mkdir -p "$SECRETS_DIR"
+  chmod 700 "$SECRETS_DIR"
+
+  if [[ ! -f "$CLIENT_SECRET" ]]; then
+    bold "Step 1 — OAuth client secret"
+    echo "You need a Google OAuth client (Desktop or Web) with these scopes:"
+    echo "  - https://www.googleapis.com/auth/drive"
+    echo "  - https://www.googleapis.com/auth/spreadsheets"
+    echo "  - https://www.googleapis.com/auth/calendar"
+    echo
+    echo "Create one at: https://console.cloud.google.com/apis/credentials"
+    echo "Then paste the JSON file's contents below (end with Ctrl-D)."
+    echo
+    cat > "$CLIENT_SECRET"
+    chmod 600 "$CLIENT_SECRET"
+    green "Client secret saved → $CLIENT_SECRET"
+    echo
+  fi
+
+  bold "Step 2 — Authorize and exchange for refresh token"
+  echo "We will run a one-shot Python helper inside a temporary venv."
+
+  python3 -m venv /tmp/argus-google-venv
+  /tmp/argus-google-venv/bin/pip install --quiet \
+      google-auth google-auth-oauthlib
+
+  AUTH_URL=$(/tmp/argus-google-venv/bin/python - "$CLIENT_SECRET" <<'PY'
+import json, os, sys
+os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+from google_auth_oauthlib.flow import Flow
+SCOPES = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/calendar",
+]
+flow = Flow.from_client_secrets_file(sys.argv[1], scopes=SCOPES,
+                                      redirect_uri="http://localhost")
+url, state = flow.authorization_url(access_type="offline", prompt="consent",
+                                     include_granted_scopes="true")
+open(".argus_google_flow.json", "w").write(json.dumps({
+    "state": state, "code_verifier": flow.code_verifier, "scopes": SCOPES,
+}))
+print(url)
+PY
+)
+  echo
+  echo "Open this URL in any browser, sign in with the Google account that owns"
+  echo "the Drive folder / Sheet / Calendar, allow the scopes, then copy the"
+  echo "URL you're redirected to (looks like http://localhost/?code=...)."
+  echo
+  echo "  $AUTH_URL"
+  echo
+  REDIRECT=$(ask "Paste the full redirect URL (or just the code= value)")
+
+  /tmp/argus-google-venv/bin/python - "$CLIENT_SECRET" "$REDIRECT" "$TOKEN_PATH" <<'PY'
+import json, os, sys
+os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
+from google_auth_oauthlib.flow import Flow
+client_secret, redirect, token_path = sys.argv[1], sys.argv[2], sys.argv[3]
+state = json.load(open(".argus_google_flow.json"))
+flow = Flow.from_client_secrets_file(client_secret, scopes=state["scopes"],
+                                      redirect_uri="http://localhost",
+                                      state=state["state"])
+flow.code_verifier = state["code_verifier"]
+arg = redirect.strip()
+if arg.startswith(("http://", "https://")):
+    flow.fetch_token(authorization_response=arg)
+else:
+    flow.fetch_token(code=arg)
+open(token_path, "w").write(flow.credentials.to_json())
+os.chmod(token_path, 0o600)
+os.unlink(".argus_google_flow.json")
+print(f"saved {token_path}")
+PY
+  green "Google OAuth complete → $TOKEN_PATH"
+  echo
+  echo "Restart the posting services:"
+  echo "    docker compose up -d --force-recreate posting posting-poller"
+  exit 0
+fi
+
 # --- reauth path -------------------------------------------------------------
 
 if $REAUTH; then
@@ -93,6 +187,17 @@ TG_DIGEST=$(ask "Digest chat ID" "$TG_CHAT_IDS")
 APIFY=$(ask "Apify token (from console.apify.com/account/integrations)")
 GROQ=$(ask "Groq API key (optional, leave empty to skip)" "")
 
+echo
+echo "Buffer (optional — posting module). Skip with empty values."
+BUFFER_TOKEN=$(ask "Buffer access token (OIDC)" "")
+BUFFER_ORG=$(ask "Buffer organization ID" "")
+BUFFER_CHANNEL=$(ask "Buffer channel ID (Instagram)" "")
+BUFFER_NAMED=$(ask "Buffer channels mapping (name1=id1,name2=id2)" "")
+DRIVE_FOLDER=$(ask "Drive folder ID for uploads (optional)" "")
+SHEET_ID=$(ask "Content Calendar Google Sheet ID (optional)" "")
+CAL_ID=$(ask "Content Calendar GCal ID (optional, auto-created)" "")
+CAL_TZ=$(ask "Calendar timezone" "Europe/Kiev")
+
 PG_PASSWORD=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)
 
 bold "Step 2/3 — Claude.ai authorization"
@@ -113,8 +218,23 @@ CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_TOKEN
 GROQ_API_KEY=$GROQ
 POSTGRES_PASSWORD=$PG_PASSWORD
 SCOUT_CRON=0 6 * * 1
+BUFFER_ACCESS_TOKEN=$BUFFER_TOKEN
+BUFFER_ORG_ID=$BUFFER_ORG
+BUFFER_CHANNEL_ID=$BUFFER_CHANNEL
+BUFFER_CHANNELS=$BUFFER_NAMED
+POSTING_DRIVE_FOLDER_ID=$DRIVE_FOLDER
+CONTENT_CALENDAR_SHEET_ID=$SHEET_ID
+CONTENT_CALENDAR_ID=$CAL_ID
+CONTENT_CALENDAR_TZ=$CAL_TZ
+POSTING_POLL_INTERVAL=300
 EOF
 chmod 600 "$ENV_FILE"
+
+if [[ -n "$BUFFER_TOKEN" ]]; then
+  echo
+  echo "Buffer configured. Run './setup.sh --auth-google' to authorize Google APIs"
+  echo "(Drive/Sheets/Calendar) so the posting module can upload + sync calendar."
+fi
 
 bold "Step 3/3 — Edit competitor list"
 echo "Opening competitors.yml in \$EDITOR (default: nano)…"
