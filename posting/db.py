@@ -19,7 +19,7 @@ POST_COLUMNS = [
     "id", "kind", "channel", "caption", "source_url", "drive_file_id",
     "thumbnail_url", "image_urls", "scheduled_at", "buffer_post_id",
     "status", "live_url", "posted_at", "error_message",
-    "requested_by_chat_id", "created_at", "updated_at",
+    "requested_by_chat_id", "sheet_row_id", "created_at", "updated_at",
 ]
 
 

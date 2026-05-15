@@ -92,6 +92,7 @@ CREATE TABLE posts (
     posted_at             TIMESTAMPTZ,
     error_message         TEXT,
     requested_by_chat_id  BIGINT,               -- Telegram chat to notify on transitions
+    sheet_row_id          INTEGER,              -- link back to reels sheet `id` column (NULL for ad-hoc)
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -99,3 +100,4 @@ CREATE TABLE posts (
 CREATE INDEX posts_status_idx       ON posts (status);
 CREATE INDEX posts_scheduled_at_idx ON posts (scheduled_at);
 CREATE INDEX posts_buffer_idx       ON posts (buffer_post_id);
+CREATE INDEX posts_sheet_row_idx    ON posts (sheet_row_id);

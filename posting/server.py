@@ -97,6 +97,7 @@ def schedule_post(
     image_urls: Optional[list[str]] = None,
     thumbnail_url: Optional[str] = None,
     requested_by_chat_id: Optional[int] = None,
+    sheet_row_id: Optional[int] = None,
 ) -> dict:
     """Schedule a Buffer post (reel or carousel).
 
@@ -134,6 +135,7 @@ def schedule_post(
             buffer_post_id=result["buffer_post_id"],
             status=result.get("status") or "scheduled",
             requested_by_chat_id=requested_by_chat_id,
+            sheet_row_id=sheet_row_id,
         )
     else:
         if not image_urls:
@@ -159,14 +161,31 @@ def schedule_post(
             buffer_post_id=result["buffer_post_id"],
             status=result.get("status") or "scheduled",
             requested_by_chat_id=requested_by_chat_id,
+            sheet_row_id=sheet_row_id,
         )
 
-    # Best-effort calendar + sheet
+    # If this is an ad-hoc post (no sheet_row_id), append a row to the
+    # reels library sheet so it shows up there too. Then push execution
+    # status back via push_post.
+    if not sheet_row_id:
+        try:
+            appended = sheets.append_reel(
+                video_url=row.get("source_url") or "",
+                caption=row.get("caption"),
+                channel=row.get("channel"),
+                status=row.get("status") or "scheduled",
+            )
+            if appended.get("id"):
+                row = db.update_post(row["id"], sheet_row_id=appended["id"]) or row
+        except Exception as e:
+            log.warning("scheduler: append to sheet failed: %s", e)
+
     sheets.push_post(row)
     gcal.push_post(row)
 
-    log.info("scheduled %s #%s buffer=%s due=%s",
-             row["kind"], row["id"], row["buffer_post_id"], row["scheduled_at"])
+    log.info("scheduled %s #%s buffer=%s due=%s sheet_row=%s",
+             row["kind"], row["id"], row["buffer_post_id"], row["scheduled_at"],
+             row.get("sheet_row_id"))
     return row
 
 
@@ -199,6 +218,75 @@ def cancel_post(post_id: int) -> dict:
     sheets.push_post(row)
     gcal.push_post(row)
     return {"ok": True, "post": row}
+
+
+@mcp.tool()
+def list_reels(status: Optional[str] = "ready") -> list[dict]:
+    """List reels from the Google Sheet library.
+
+    Default filters to status='ready' — the rows the user has marked as
+    finalized and waiting to be scheduled. Pass status=None for all rows,
+    or any of: draft, ready, scheduled, posting, posted, failed, canceled.
+
+    Returns rows with: id, video_url, script, caption, channel, status,
+    scheduled_at, posted_at, live_url, buffer_post_id, error_message,
+    updated_at.
+    """
+    return sheets.list_reels(status_filter=status)
+
+
+@mcp.tool()
+def get_reel(row_id: int) -> Optional[dict]:
+    """Fetch one reel from the Sheet library by its id."""
+    return sheets.get_reel(row_id)
+
+
+@mcp.tool()
+def schedule_from_sheet(
+    row_id: int,
+    scheduled_at: str,
+    channel: Optional[str] = None,
+    requested_by_chat_id: Optional[int] = None,
+) -> dict:
+    """Schedule a reel that's already drafted in the Sheet library.
+
+    Reads the row by `row_id`, uses its video_url, caption, and channel
+    (overrideable via the channel arg), schedules via Buffer, then writes
+    execution status (scheduled_at, buffer_post_id, status='scheduled')
+    back to the same row.
+
+    The row must have status in {ready, draft}. Errors if missing video_url
+    or caption.
+    """
+    reel = sheets.get_reel(row_id)
+    if not reel:
+        raise ValueError(f"reel #{row_id} not found in sheet")
+
+    if reel["status"] not in ("ready", "draft"):
+        raise ValueError(
+            f"reel #{row_id} has status={reel['status']}; can only schedule "
+            f"from 'ready' or 'draft'"
+        )
+    if not reel.get("video_url"):
+        raise ValueError(f"reel #{row_id} has no video_url")
+    if not reel.get("caption"):
+        raise ValueError(f"reel #{row_id} has no caption")
+
+    chan = channel or reel.get("channel")
+    if not chan:
+        raise ValueError(
+            f"reel #{row_id} has no channel column set and no override given"
+        )
+
+    return schedule_post(
+        kind="reel",
+        channel=chan,
+        scheduled_at=scheduled_at,
+        caption=reel["caption"],
+        source_url=reel["video_url"],
+        requested_by_chat_id=requested_by_chat_id,
+        sheet_row_id=row_id,
+    )
 
 
 if __name__ == "__main__":

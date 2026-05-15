@@ -8,12 +8,18 @@ Read this end-to-end before changing anything.
 
 ## 0. What this module does
 
-Adds the ability to schedule Instagram reels & carousels to Buffer from inside the Telegram chat. Two new services, one new table, four MCP tools exposed to the existing telegram-bot:
+Adds the ability to schedule Instagram reels & carousels to Buffer from inside the Telegram chat. Two new services, one new table, seven MCP tools exposed to the existing telegram-bot:
 
-- `posting` service — FastMCP server on port `3200`, tools: `schedule_post`, `list_posts`, `get_post`, `cancel_post`
-- `posting-poller` service — `while True` loop, every `POSTING_POLL_INTERVAL` seconds checks Buffer for status changes, updates DB + Google Sheet + Google Calendar, sends Telegram notification on transitions
-- `posts` table in the existing Argus Postgres
+- `posting` service — FastMCP server on port `3200`. Tools: `schedule_post`, `list_posts`, `get_post`, `cancel_post`, **`list_reels`**, **`get_reel`**, **`schedule_from_sheet`**.
+- `posting-poller` service — `while True` loop, every `POSTING_POLL_INTERVAL` seconds checks Buffer for status changes, updates DB + Google Sheet (`Reels` tab) + Google Calendar, sends Telegram notification on transitions
+- `posts` table in the existing Argus Postgres (execution queue)
 - file upload handlers on the telegram-bot (video / document / photo)
+
+The Google Sheet acts as a **bidirectional reels library**:
+- User-editable columns: `video_url`, `script`, `caption`, `channel`, `status` (draft/ready)
+- Bot-managed columns: `id`, `scheduled_at`, `posted_at`, `live_url`, `buffer_post_id`, `error_message`, `updated_at`
+- User says "запости #5" → bot reads the row, schedules via Buffer, writes back execution status to the same row
+- Ad-hoc posts (Drive URL or TG upload via chat) also land as new rows in the library
 
 Single Google OAuth user authorizes Drive + Sheets + Calendar — one revocation point.
 
@@ -43,7 +49,7 @@ Ask the user for each of these. **Do not invent values.** If something is missin
 | Key | What happens if empty |
 |---|---|
 | `POSTING_DRIVE_FOLDER_ID` | Telegram-uploaded files land in Drive root instead of a dedicated folder |
-| `CONTENT_CALENDAR_SHEET_ID` | Sheet mirror is silently skipped — posts still scheduled |
+| `CONTENT_CALENDAR_SHEET_ID` | Sheet library disabled — only the ad-hoc chat flow works (no `list_reels` / `schedule_from_sheet`). Posts still scheduled. |
 | `CONTENT_CALENDAR_ID` | A new Calendar named "Content" is auto-created on first scheduled post; the ID is logged — back-fill into `.env` after first run |
 | `CONTENT_CALENDAR_TZ` | Defaults to `Europe/Kiev` |
 | `POSTING_POLL_INTERVAL` | Defaults to 300 seconds |
