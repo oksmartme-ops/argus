@@ -2,20 +2,22 @@
 # Argus — interactive setup
 #
 # Usage:
-#   ./setup.sh               Full setup (env + Claude OAuth)
-#   ./setup.sh --reauth      Refresh Claude OAuth token only
-#   ./setup.sh --auth-google Run Google OAuth flow for the posting module
-#                            (Drive + Sheets + Calendar)
+#   ./setup.sh                Full setup (env + Claude OAuth)
+#   ./setup.sh --reauth       Refresh Argus's Claude OAuth token
+#   ./setup.sh --auth-google  Google OAuth (Drive + Sheets + Calendar) for posting/Luna
+#   ./setup.sh --add-luna     Append Luna keys to .env (second bot + Notion)
 
 set -euo pipefail
 
 ENV_FILE=".env"
 REAUTH=false
 AUTH_GOOGLE=false
+ADD_LUNA=false
 
 case "${1:-}" in
   --reauth)      REAUTH=true ;;
   --auth-google) AUTH_GOOGLE=true ;;
+  --add-luna)    ADD_LUNA=true ;;
 esac
 
 # --- helpers -----------------------------------------------------------------
@@ -147,6 +149,58 @@ PY
   echo
   echo "Restart the posting services:"
   echo "    docker compose up -d --force-recreate posting posting-poller"
+  exit 0
+fi
+
+# --- add-luna path -----------------------------------------------------------
+
+if $ADD_LUNA; then
+  [[ -f "$ENV_FILE" ]] || { red ".env not found — run ./setup.sh first"; exit 1; }
+
+  bold "Adding Luna (second agent: Notion + PDF + design banners)"
+  echo
+  echo "You need a SEPARATE Telegram bot for Luna (different identity from Argus)."
+  echo "Create one via @BotFather, then provide its token below."
+  echo
+  LUNA_TG=$(ask "Luna's Telegram bot token")
+  LUNA_CHATS=$(ask "Allowed chat IDs for Luna (comma-separated, defaults to Argus's)" "")
+  echo
+  echo "Luna needs its own Claude.ai OAuth — run 'claude setup-token' below."
+  read -rp "Press Enter to launch claude setup-token..."
+  claude setup-token || true
+  echo
+  LUNA_CLAUDE=$(ask "Paste Luna's Claude OAuth token")
+  echo
+  echo "Notion: create an integration at https://notion.so/my-integrations and"
+  echo "share your lead-magnet database with it (Connections menu on the DB)."
+  echo
+  NOTION_TOK=$(ask "Notion integration token")
+  NOTION_DB=$(ask "Notion database ID for lead magnets")
+  LUNA_DRIVE=$(ask "Drive folder ID for Luna's PDF/banner uploads (optional)" "")
+
+  # Strip existing Luna keys (if any) and append fresh
+  grep -vE '^(TELEGRAM_BOT_TOKEN_LUNA|TELEGRAM_ALLOWED_CHAT_IDS_LUNA|CLAUDE_CODE_OAUTH_TOKEN_LUNA|NOTION_TOKEN|NOTION_DATABASE_ID|LUNA_DRIVE_FOLDER_ID)=' \
+      "$ENV_FILE" > "$ENV_FILE.tmp" && mv "$ENV_FILE.tmp" "$ENV_FILE"
+
+  cat >> "$ENV_FILE" <<EOF
+
+# Luna (added by ./setup.sh --add-luna)
+TELEGRAM_BOT_TOKEN_LUNA=$LUNA_TG
+TELEGRAM_ALLOWED_CHAT_IDS_LUNA=$LUNA_CHATS
+CLAUDE_CODE_OAUTH_TOKEN_LUNA=$LUNA_CLAUDE
+NOTION_TOKEN=$NOTION_TOK
+NOTION_DATABASE_ID=$NOTION_DB
+LUNA_DRIVE_FOLDER_ID=$LUNA_DRIVE
+EOF
+  chmod 600 "$ENV_FILE"
+
+  green "Luna keys appended to .env"
+  echo
+  echo "Start Luna with:"
+  echo "    docker compose --profile luna up -d --build"
+  echo
+  echo "If you haven't yet authorized Google for Drive uploads, also run:"
+  echo "    ./setup.sh --auth-google"
   exit 0
 fi
 

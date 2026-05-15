@@ -8,6 +8,7 @@ Telegram-based competitor intelligence agent. Argus watches the **Instagram reel
 - **Scout** — weekly automated reel scrape via Apify. New reels get transcribed (Apify built-in, with optional Groq Whisper fallback for missing transcripts) and ranked by engagement rate. Digest of the top reels is pushed to your Telegram.
 - **Memory** — long-term notes and facts via an MCP server backed by Postgres. The bot can save and recall on its own.
 - **Posting** *(optional module)* — schedule reels & carousels to Instagram via Buffer. Drop a Google Drive link or upload a video/photo straight into the chat; the bot will ask for channel, time, caption, then schedule via Buffer and mirror the post to a Google Sheet + Google Calendar. A background poller updates status and pings you when posts go live.
+- **Luna** *(optional second agent)* — a separate Telegram bot focused on content artifacts: creates Notion lead-magnet pages from markdown, renders HTML→PDF via Chromium (uploaded to Drive), generates 1080×1350 design banners from Jinja2 templates. Shares long-term memory with Argus.
 
 ## Prerequisites
 
@@ -81,6 +82,26 @@ docker compose exec postgres psql -U argus -d argus
     Telegram (chat + digest) │ DB + Sheet + Cal)│
                             └──────────────────┘
 ```
+
+## Luna module
+
+A second Telegram agent for content artifacts (Notion + PDF + design banners). Opt-in via docker-compose profile `luna`.
+
+```bash
+./setup.sh --add-luna        # collects: Luna's TG token, separate Claude OAuth, Notion token + DB ID
+./setup.sh --auth-google     # if not done already for posting
+docker compose --profile luna up -d --build
+```
+
+Luna does NOT post to Instagram — she creates artifacts and gives you the Drive/Notion link. To publish a banner she generated, tell Argus separately. Both agents share long-term memory via the same `mcp-memory` server.
+
+Tools Luna has (over MCP):
+
+- `create_lead_magnet(title, content, ...)`, `list_lead_magnets(status=)`, `update_lead_magnet(...)`
+- `render_pdf(html, name, page_format=, landscape=, margin_mm=)`
+- `list_templates()`, `render_banner(template_name, data, width=, height=)`
+
+Banner templates ship in `luna-mcp/templates/` — initial set: `quote_card`, `tip_list`, `cta_card`. Drop in additional `<name>.html` (Jinja2) + `<name>.md` (variable schema) to extend.
 
 ## Posting module
 

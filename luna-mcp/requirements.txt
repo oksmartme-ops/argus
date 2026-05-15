@@ -1,0 +1,9 @@
+fastmcp==0.4.*
+psycopg[binary]==3.2.*
+requests==2.32.*
+google-auth==2.*
+google-auth-oauthlib==1.*
+google-api-python-client==2.*
+notion-client==2.*
+playwright==1.49.*
+jinja2==3.1.*

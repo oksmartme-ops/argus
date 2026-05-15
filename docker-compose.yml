@@ -100,6 +100,49 @@ services:
     networks:
       - argus_net
 
+  luna-mcp:
+    build: ./luna-mcp
+    profiles: ["luna"]
+    restart: unless-stopped
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "3300"
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+      NOTION_TOKEN: ${NOTION_TOKEN:-}
+      NOTION_DATABASE_ID: ${NOTION_DATABASE_ID:-}
+      LUNA_DRIVE_FOLDER_ID: ${LUNA_DRIVE_FOLDER_ID:-}
+    volumes:
+      - ./secrets:/app/secrets:rw
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - argus_net
+
+  luna-bot:
+    build: ./luna-bot
+    profiles: ["luna"]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN_LUNA:-}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS_LUNA:-${TELEGRAM_ALLOWED_CHAT_IDS}}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN_LUNA:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      MCP_MEMORY_URL: http://mcp-memory:3100/mcp
+      MCP_LUNA_URL: http://luna-mcp:3300/mcp
+      DATABASE_URL: postgresql://argus:${POSTGRES_PASSWORD}@postgres:5432/argus
+    volumes:
+      - ./luna-bot/CLAUDE.md:/app/CLAUDE.md:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mcp-memory:
+        condition: service_started
+      luna-mcp:
+        condition: service_started
+    networks:
+      - argus_net
+
   scout:
     build: ./scout
     restart: unless-stopped
